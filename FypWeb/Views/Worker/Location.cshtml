@@ -1,30 +1,39 @@
 @model Fyp_Backend.Models.Worker
 @{
-    ViewData["Title"] = "My Location";
+    ViewData["Title"] = "Set Your Work Location";
     bool hasLoc = Model.Latitude.HasValue && Model.Longitude.HasValue;
     var ci = System.Globalization.CultureInfo.InvariantCulture;
 }
 
+<a asp-action="Dashboard" class="btn btn-link px-0 mb-2 text-brand"><i class="bi bi-arrow-left me-1"></i>Back to dashboard</a>
+
 <div class="page-head">
-    <h1>My Location</h1>
-    <p>Set your base location. It determines part-time vs full-time matching with clients.</p>
+    <h1>Set Your Work Location</h1>
+    <p>Pin your service location</p>
 </div>
 
 <div class="row g-3 justify-content-center">
     <div class="col-lg-9">
         <div class="card-soft">
             <div class="card-body">
-                <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
-                    <button type="button" class="btn btn-outline-primary btn-sm" id="btnLocate"><i class="bi bi-crosshair me-1"></i>Use my current location</button>
-                    <span class="text-muted small" id="coordText">
-                        @(hasLoc ? $"Current: {Model.Latitude!.Value.ToString("F5", ci)}, {Model.Longitude!.Value.ToString("F5", ci)}" : "No location saved yet.")
+                <div class="position-relative mb-2">
+                    <i class="bi bi-search position-absolute" style="left:12px;top:50%;transform:translateY(-50%);color:#64748B;"></i>
+                    <input id="placeSearch" type="search" class="form-control ps-5 pe-5" autocomplete="off" placeholder="Search a place or address" aria-label="Search places worldwide" />
+                    <span id="placeSearchSpinner" class="spinner-border spinner-border-sm position-absolute d-none" style="right:12px;top:50%;transform:translateY(-50%);color:#1E64D3;"></span>
+                    <button type="button" id="placeSearchClear" class="btn btn-link p-0 position-absolute d-none" style="right:12px;top:50%;transform:translateY(-50%);color:#94A3B8;" aria-label="Clear place search"><i class="bi bi-x-circle-fill"></i></button>
+                </div>
+                <div id="placeResults" class="list-group mb-2"></div>
+                <div id="workerMap" class="map-box mb-3" style="height:440px;"></div>
+
+                <div class="text-center mb-2">
+                    <span class="chip" style="background:#EEF4FF;border:1px solid #BFDBFE;color:#1E64D3;">
+                        <i class="bi bi-crosshair me-1"></i><span id="coordText">@(hasLoc ? $"{Model.Latitude!.Value.ToString("F5", ci)}, {Model.Longitude!.Value.ToString("F5", ci)}" : "Detecting your location...")</span>
                     </span>
                 </div>
-                <label for="placeSearch" class="form-label small fw-semibold">Search for a place</label>
-                <input id="placeSearch" type="search" class="form-control mb-1" autocomplete="off" placeholder="Street, area, or city" />
-                <div id="placeResults" class="list-group mb-2"></div>
-                <div id="workerMap" class="map-box mb-3"></div>
-                <button type="button" class="btn btn-primary w-100" id="saveLoc" disabled><i class="bi bi-save me-1"></i>Save Location</button>
+                <button type="button" class="btn w-100 fw-bold py-2" id="saveLoc" style="background:#00B14F;border-color:#00B14F;color:#fff;">
+                    <i class="bi bi-save me-1"></i>Save Location
+                </button>
+                <div class="text-center small text-muted mt-2">Tap the map or drag the blue dot to adjust</div>
             </div>
         </div>
     </div>
@@ -33,36 +42,44 @@
 @section Scripts {
     <script>
         (function () {
-            var picked = { lat: null, lng: null };
+            var hasLoc = @(hasLoc ? "true" : "false");
+            var picked = {
+                lat: @(hasLoc ? Model.Latitude!.Value.ToString("F6", ci) : "33.6844"),
+                lng: @(hasLoc ? Model.Longitude!.Value.ToString("F6", ci) : "73.0479")
+            };
             var saveBtn = document.getElementById('saveLoc');
+            var coordText = document.getElementById('coordText');
+
             var ctl = initPinMap({
                 elementId: 'workerMap',
-                @(hasLoc ? $"lat: {Model.Latitude!.Value.ToString("F6", ci)}, lng: {Model.Longitude!.Value.ToString("F6", ci)}," : "")
+                lat: picked.lat,
+                lng: picked.lng,
+                popup: 'Your Service Location<br><small>Drag to adjust</small>',
                 onPick: function (lat, lng) {
                     picked.lat = lat; picked.lng = lng;
-                    document.getElementById('coordText').textContent = 'Selected: ' + lat.toFixed(5) + ', ' + lng.toFixed(5);
-                    saveBtn.disabled = false;
+                    coordText.textContent = Number(lat).toFixed(5) + ', ' + Number(lng).toFixed(5);
                 }
             });
 
-            initPhotonPlaceSearch({ onPick: function (lat, lng) { ctl.setPoint(lat, lng); } });
+            initPhotonPlaceSearch({
+                onPick: function (lat, lng) { ctl.setPoint(lat, lng); },
+                getBias: function () { return ctl.getPoint(); }
+            });
 
-            document.getElementById('btnLocate').addEventListener('click', function () {
-                var b = this; b.disabled = true; b.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Locating...';
+            // RN auto-detects GPS on load when there is no saved position;
+            // on failure the Rawalpindi fallback pin stays put (never a dead end).
+            if (!hasLoc) {
                 getBrowserLocation().then(function (c) {
                     ctl.setPoint(c.latitude, c.longitude);
-                    picked.lat = c.latitude; picked.lng = c.longitude;
-                    saveBtn.disabled = false;
-                }).catch(function (e) { alert(e); })
-                .finally(function () { b.disabled = false; b.innerHTML = '<i class="bi bi-crosshair me-1"></i>Use my current location'; });
-            });
+                }).catch(function () { /* keep the fallback centre */ });
+            }
 
             saveBtn.addEventListener('click', async function () {
                 if (picked.lat == null) { alert('Please pick a location first.'); return; }
                 this.disabled = true; this.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Saving...';
-                var res = await postJson('@Url.Action("UpdateLocation", "Worker")', { latitude: picked.lat, longitude: picked.lng });
-                if (res.ok) { this.innerHTML = '<i class="bi bi-check2 me-1"></i>Saved!'; }
-                else { alert('Could not save location.'); this.disabled = false; this.innerHTML = '<i class="bi bi-save me-1"></i>Save Location'; }
+                var res = await postJson('@Url.Action("UpdateLocation", "Worker")', { latitude: parseFloat(picked.lat), longitude: parseFloat(picked.lng) });
+                if (res.ok) { window.location.href = '@Url.Action("Dashboard", "Worker")'; }
+                else { alert(res.message || 'Could not save location.'); this.disabled = false; this.innerHTML = '<i class="bi bi-save me-1"></i>Save Location'; }
             });
         })();
     </script>

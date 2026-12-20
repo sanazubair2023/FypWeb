@@ -8,6 +8,7 @@
     var selCats = (ViewBag.SelectedCategories as List<string>) ?? new List<string>();
     var selSubs = (ViewBag.SelectedSubSkills as List<string>) ?? new List<string>();
     var selHabits = (ViewBag.SelectedHabits as List<int>) ?? new List<int>();
+    string jobType = ViewBag.JobType ?? "All";
 }
 
 <div class="d-flex align-items-center gap-2 mb-3">
@@ -45,6 +46,20 @@
                     <option value="@c" selected="@(c == city)">@c</option>
                 }
             </select>
+        </div>
+
+        <!-- JOB TYPE (Part-Time = inside the worker's radius, Full-Time = live-in / outside it) -->
+        <div class="mb-4">
+            <div class="small fw-bold mb-2"><i class="bi bi-clock-history me-1"></i>JOB TYPE</div>
+            <div class="d-flex gap-2 flex-wrap" id="jobTypeRow">
+                <button type="button" class="chip chip-select" data-jobtype="All"><i class="bi bi-collection me-1"></i>All</button>
+                <button type="button" class="chip chip-select" data-jobtype="Part-Time"><i class="bi bi-sun me-1"></i>Part-Time</button>
+                <button type="button" class="chip chip-select" data-jobtype="Full-Time"><i class="bi bi-moon-stars me-1"></i>Full-Time</button>
+            </div>
+            <div class="form-text">
+                Part-Time shows workers whose service radius covers your saved location; Full-Time shows the rest
+                (live-in / full-day work). Update your pin under <a asp-action="Location">My Location</a> for accurate results.
+            </div>
         </div>
 
         <!-- CATEGORIES -->
@@ -135,6 +150,8 @@
             var cats = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(selCats));
             var subs = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(selSubs));
             var habitsSel = (@Html.Raw(System.Text.Json.JsonSerializer.Serialize(selHabits)) || []).map(String);
+            var jobType = '@Html.Raw(System.Text.Encodings.Web.JavaScriptEncoder.Default.Encode(jobType))';
+            if (['All', 'Part-Time', 'Full-Time'].indexOf(jobType) < 0) jobType = 'All';
             var subCache = {};
             var catButtons = Array.prototype.slice.call(document.querySelectorAll('#catRow button'));
 
@@ -191,6 +208,10 @@
                 var b = e.target.closest('button');
                 if (b) toggleHabit(b.getAttribute('data-id'));
             });
+            document.getElementById('jobTypeRow').addEventListener('click', function (e) {
+                var b = e.target.closest('button[data-jobtype]');
+                if (b) { jobType = b.getAttribute('data-jobtype'); paint(); }
+            });
 
             function loadSubs(catId) {
                 if (subCache[catId]) return Promise.resolve();
@@ -208,6 +229,9 @@
                 });
                 document.querySelectorAll('#habitRow button').forEach(function (b) {
                     b.classList.toggle('on', habitsSel.indexOf(b.getAttribute('data-id')) >= 0);
+                });
+                document.querySelectorAll('#jobTypeRow button[data-jobtype]').forEach(function (b) {
+                    b.classList.toggle('on', b.getAttribute('data-jobtype') === jobType);
                 });
                 paintTags();
                 paintSubs();
@@ -227,6 +251,7 @@
                 }
                 if (gender) tag(gender, function () { setGender(''); });
                 if (city) tag(city, function () { city = ''; document.getElementById('citySelect').value = ''; paint(); });
+                if (jobType && jobType !== 'All') tag(jobType, function () { jobType = 'All'; paint(); });
                 catIds.forEach(function (id) {
                     var b = catButtons.find(function (x) { return x.getAttribute('data-id') === id; });
                     if (b) tag(b.getAttribute('data-name'), function () { toggleCat(id); });
@@ -274,6 +299,7 @@
                 var p = new URLSearchParams();
                 if (gender && gender !== 'Both') p.set('gender', gender);
                 if (city) p.set('city', city);
+                if (jobType && jobType !== 'All') p.set('jobType', jobType);
                 catIds.forEach(function (id) {
                     var b = catButtons.find(function (x) { return x.getAttribute('data-id') === id; });
                     if (b) p.append('categories', b.getAttribute('data-name'));

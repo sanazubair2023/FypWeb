@@ -82,10 +82,14 @@
         </div>
 
         <div class="mt-3 field-client field-worker">
-            <label class="form-label fw-semibold">Pin your location</label>
-            <p class="form-text mt-0">Tap "Use my location" or drop a pin — this powers part-time / full-time matching.</p>
-            <label for="placeSearch" class="form-label small fw-semibold">Search for a place</label>
-            <input id="placeSearch" type="search" class="form-control mb-1" autocomplete="off" placeholder="Street, area, or city" />
+            <label class="form-label fw-semibold" id="locationTitle">Set Your Location</label>
+            <p class="form-text mt-0" id="locationSubtitle">Pin the area where you need service</p>
+            <div class="position-relative mb-2">
+                <i class="bi bi-search position-absolute" style="left:12px;top:50%;transform:translateY(-50%);color:#64748B;"></i>
+                <input id="placeSearch" type="search" class="form-control ps-5 pe-5" autocomplete="off" placeholder="Search a place or address" aria-label="Search places worldwide" />
+                <span id="placeSearchSpinner" class="spinner-border spinner-border-sm position-absolute d-none" style="right:12px;top:50%;transform:translateY(-50%);color:#1E64D3;"></span>
+                <button type="button" id="placeSearchClear" class="btn btn-link p-0 position-absolute d-none" style="right:12px;top:50%;transform:translateY(-50%);color:#94A3B8;" aria-label="Clear place search"><i class="bi bi-x-circle-fill"></i></button>
+            </div>
             <div id="placeResults" class="list-group mb-2"></div>
             <button type="button" class="btn btn-outline-primary btn-sm mb-2" id="btnLocate"><i class="bi bi-crosshair me-1"></i>Use my location</button>
             <div id="signupMap" class="map-box" style="height:260px;"></div>
@@ -178,6 +182,12 @@
         document.querySelectorAll('.field-' + role.toLowerCase())
         .forEach(function (el) { el.style.display = ''; });
 
+        // RN Map signup-mode titles/subtitles per role
+        var locTitle = document.getElementById('locationTitle');
+        var locSub = document.getElementById('locationSubtitle');
+        if (locTitle) locTitle.textContent = role === 'Worker' ? 'Set Your Work Location' : 'Set Your Location';
+        if (locSub) locSub.textContent = role === 'Worker' ? 'Pin the area where you provide service' : 'Pin the area where you need service';
+
         if (role === 'Worker' || role === 'Client') {
         setTimeout(ensureMap, 200);
         }
@@ -193,17 +203,23 @@
         if (mapCtl) { mapCtl.map.invalidateSize(); return; }
         mapCtl = initPinMap({
         elementId: 'signupMap',
+        popup: 'Your Location<br><small>Drag to adjust</small>',
         onPick: function (lat, lng) {
         document.getElementById('latField').value = lat.toFixed(6);
         document.getElementById('lngField').value = lng.toFixed(6);
         document.getElementById('coordText').textContent = 'Selected: ' + lat.toFixed(5) + ', ' + lng.toFixed(5);
         }
         });
+        // RN auto-detects GPS when the map opens; on failure the fallback pin stays.
+        getBrowserLocation().then(function (c) {
+        if (mapCtl) mapCtl.setPoint(c.latitude, c.longitude);
+        }).catch(function () { /* keep the fallback centre */ });
         }
 
         initPhotonPlaceSearch({
         inputId: 'placeSearch', resultsId: 'placeResults',
-        onPick: function (lat, lng) { ensureMap(); if (mapCtl) mapCtl.setPoint(lat, lng); }
+        onPick: function (lat, lng) { ensureMap(); if (mapCtl) mapCtl.setPoint(lat, lng); },
+        getBias: function () { return mapCtl ? mapCtl.getPoint() : null; }
         });
 
         var locateBtn = document.getElementById('btnLocate');

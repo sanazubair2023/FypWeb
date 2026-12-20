@@ -9,8 +9,13 @@
     var subs = q["subSkills"].ToList();
     var habitsSel = ViewBag.Habits as IEnumerable<dynamic> ?? Enumerable.Empty<dynamic>();
     var allCategories = ViewBag.AllCategories as List<string> ?? new List<string>();
+    var jobTypeSel = ViewBag.SelectedJobType as string ?? "All";
+    int partTimeCount = Convert.ToInt32(ViewBag.PartTimeCount ?? 0);
+    int fullTimeCount = Convert.ToInt32(ViewBag.FullTimeCount ?? 0);
+    bool clientHasLocation = Convert.ToBoolean(ViewBag.ClientHasLocation ?? false);
+    bool jobTypeFiltered = jobTypeSel is "Part-Time" or "Full-Time";
     bool anyFilter = !string.IsNullOrEmpty(gender) || !string.IsNullOrEmpty(city) || cats.Any() || subs.Any()
-                     || q["habitIds"].Any();
+                     || q["habitIds"].Any() || jobTypeFiltered;
 }
 
 <div class="page-head">
@@ -43,13 +48,17 @@
                     {
                         <input type="hidden" name="habitIds" value="@h" />
                     }
+                    @if (jobTypeFiltered)
+                    {
+                        <input type="hidden" name="jobType" value="@jobTypeSel" />
+                    }
                     <input type="text" name="search" value="@search" class="form-control" placeholder="Search workers by name…" />
                     <button type="submit" class="btn btn-primary"><i class="bi bi-search me-1"></i>Search</button>
                 </form>
             </div>
             <div class="col-md-auto">
                 <a class="btn btn-outline-primary"
-                   href="@Url.Action("Filter", "Client", new { gender, city, categories = cats.ToArray(), subSkills = subs.ToArray(), habitIds = q["habitIds"].ToArray() })">
+                   href="@Url.Action("Filter", "Client", new { gender, city, jobType = jobTypeFiltered ? jobTypeSel : null, categories = cats.ToArray(), subSkills = subs.ToArray(), habitIds = q["habitIds"].ToArray() })">
                     <i class="bi bi-funnel me-1"></i>Advanced Filter
                 </a>
             </div>
@@ -76,6 +85,38 @@
             </div>
         }
 
+        <!-- Job Type filter: Part-Time = client inside the worker's radius, Full-Time = live-in / outside it -->
+        <div class="d-flex align-items-center gap-2 flex-wrap pt-3 pb-1" id="jobTypeBar">
+            <span class="small fw-bold text-muted flex-shrink-0">
+                <i class="bi bi-clock-history me-1"></i>JOB TYPE
+            </span>
+            <button type="button"
+                    class="btn btn-sm rounded-pill px-3 flex-shrink-0 @(jobTypeSel == "All" ? "btn-primary" : "btn-outline-secondary")"
+                    data-jobtype="All"
+                    title="Show every worker">
+                All
+            </button>
+            <button type="button"
+                    class="btn btn-sm rounded-pill px-3 flex-shrink-0 @(jobTypeSel == "Part-Time" ? "btn-primary" : "btn-outline-secondary")"
+                    data-jobtype="Part-Time"
+                    title="Workers whose service radius covers your location (daily / hourly visits)">
+                <i class="bi bi-sun me-1"></i>Part-Time <span class="badge text-bg-light ms-1">@partTimeCount</span>
+            </button>
+            <button type="button"
+                    class="btn btn-sm rounded-pill px-3 flex-shrink-0 @(jobTypeSel == "Full-Time" ? "btn-primary" : "btn-outline-secondary")"
+                    data-jobtype="Full-Time"
+                    title="Workers further than their radius (live-in / full-day work)">
+                <i class="bi bi-moon-stars me-1"></i>Full-Time <span class="badge text-bg-light ms-1">@fullTimeCount</span>
+            </button>
+            @if (!clientHasLocation)
+            {
+                <span class="small text-danger ms-1">
+                    <i class="bi bi-exclamation-circle me-1"></i>Set your location to make this filter accurate
+                    (<a asp-action="Location" class="text-danger fw-semibold">My Location</a>).
+                </span>
+            }
+        </div>
+
         @if (anyFilter)
         {
             <div class="d-flex flex-wrap align-items-center gap-2 mt-3 pt-2 border-top">
@@ -87,6 +128,10 @@
                 @if (!string.IsNullOrEmpty(city))
                 {
                     <span class="chip chip-blue">@city <a href="#" class="text-decoration-none ms-1" data-clear="city">&times;</a></span>
+                }
+                @if (jobTypeFiltered)
+                {
+                    <span class="chip chip-green">@jobTypeSel <a href="#" class="text-decoration-none ms-1" data-clear="jobType">&times;</a></span>
                 }
                 @foreach (var c in cats)
                 {
@@ -156,6 +201,13 @@ else
                                             <i class="bi bi-patch-check me-1"></i>Certified
                                         </span>
                                     }
+                                    <span class="chip @(w.JobType == "Part-Time" ? "chip-amber" : "chip-gray")"
+                                          style="font-size:11px;padding:2px 8px;"
+                                          title="@(w.JobType == "Part-Time"
+                                                 ? "Your location is inside this worker's service radius — part-time / visiting work"
+                                                 : "Your location is outside this worker's radius — full-time / live-in work")">
+                                        <i class="bi @(w.JobType == "Part-Time" ? "bi-sun" : "bi-moon-stars") me-1"></i>@w.JobType
+                                    </span>
                                 </div>
                                 <div class="text-muted small">@w.Role</div>
                                 <div class="stars mt-1"><i class="bi bi-star-fill"></i> <span class="text-dark fw-semibold">@w.Rating</span></div>
@@ -165,6 +217,14 @@ else
                             <div><i class="bi bi-geo-alt me-1"></i>@w.City</div>
                             <div><i class="bi bi-cash-coin me-1"></i>@w.Salary</div>
                             <div><i class="bi bi-gender-ambiguous me-1"></i>@w.Gender</div>
+                            @if (w.LocationKnown && w.DistanceKm.HasValue)
+                            {
+                                <div><i class="bi bi-signpost-split me-1"></i>@w.DistanceKm.Value.ToString("0.##") km away · radius @w.RadiusKm km</div>
+                            }
+                            else
+                            {
+                                <div class="text-warning-emphasis"><i class="bi bi-geo me-1"></i>Distance unavailable (location not set)</div>
+                            }
                         </div>
                         <div class="mt-2 d-flex flex-wrap gap-1">
                             @foreach (var c in w.Categories.Take(3))
@@ -193,6 +253,17 @@ else
                     if (cat) {
                         p.append('categories', cat);
                     }
+                    window.location.href = window.location.pathname + (p.toString() ? '?' + p.toString() : '');
+                });
+            });
+
+            // Part-Time / Full-Time pills: rewrite the ?jobType= query value, keep every other filter.
+            document.querySelectorAll('[data-jobtype]').forEach(function (btn) {
+                btn.addEventListener('click', function () {
+                    var val = this.getAttribute('data-jobtype') || 'All';
+                    var p = new URLSearchParams(window.location.search);
+                    p.delete('jobType');
+                    if (val !== 'All') p.set('jobType', val);
                     window.location.href = window.location.pathname + (p.toString() ? '?' + p.toString() : '');
                 });
             });

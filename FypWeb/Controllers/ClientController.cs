@@ -126,12 +126,21 @@ namespace FypWeb.Controllers
         // ── FIND SERVICE (search + category pills + filters) ──────────────────────
         public async Task<IActionResult> FindService(
             string? search, List<string>? categories, string? gender, string? city,
-            List<string>? subSkills, List<int>? habitIds)
+            List<string>? subSkills, List<int>? habitIds, string? jobType = null)
         {
             var currentCity = await GetCurrentCityAsync();
             var selectedCity = !string.IsNullOrWhiteSpace(city) ? city.Trim() : currentCity;
             var cityFilter = !string.IsNullOrWhiteSpace(selectedCity) &&
                 !selectedCity.Equals("All", StringComparison.OrdinalIgnoreCase) ? selectedCity : null;
+
+            // ── Part-Time / Full-Time filter ──────────────────────────────────
+            // Job type is not a stored column: it is derived per client from the
+            // distance between the two pinned locations against the worker's radius.
+            var selectedJobType = NormalizeJobType(jobType);
+            var client = await _context.Clients.AsNoTracking().FirstOrDefaultAsync(c => c.ClientId == ClientId);
+            double? clientLat = client?.Latitude;
+            double? clientLng = client?.Longitude;
+            bool clientHasLocation = clientLat.HasValue && clientLng.HasValue;
 
             IQueryable<Worker> query = _rules.DiscoverableByClient(_context.Workers.AsNoTracking(), ClientId);
             if (categories != null && categories.Any() && !categories.Contains("All"))
@@ -177,6 +186,16 @@ namespace FypWeb.Controllers
                 var cats = categoryRows.Where(c => c.WorkerId == w.WorkerId && !string.IsNullOrEmpty(c.CategoryName))
                     .Select(c => c.CategoryName).Distinct().ToList();
                 var ratings = ratingRows.Where(r => r.WorkerId == w.WorkerId).Select(r => (double)r.Rating).ToList();
+
+                // Same rule the booking screen uses, so the filter and the badge always agree.
+                var radius = w.Radius > 0 ? w.Radius : 5;
+                bool locationKnown = clientHasLocation && w.Latitude.HasValue && w.Longitude.HasValue;
+                double? distanceKm = null;
+                if (locationKnown)
+                    distanceKm = Math.Round(GeoHelper.CalculateHaversineDistance(
+                        clientLat!.Value, clientLng!.Value,
+                        Convert.ToDouble(w.Latitude!.Value), Convert.ToDouble(w.Longitude!.Value)), 2);
+
                 return new WorkerCardVM
                 {
                     Id = w.WorkerId,
@@ -191,11 +210,25 @@ namespace FypWeb.Controllers
                     Categories = cats,
                     AvailableStatus = (w.AvailableStatus ?? false) && !exclusiveIds.Contains(w.WorkerId),
                     IsPoliceVerified = verifiedIds.Contains(w.WorkerId),
-                    IsCompanyCertified = certifiedIds.Contains(w.WorkerId)
+                    IsCompanyCertified = certifiedIds.Contains(w.WorkerId),
+                    JobType = GeoHelper.ClassifyJobType(client, w),
+                    DistanceKm = distanceKm,
+                    RadiusKm = radius,
+                    LocationKnown = locationKnown
                 };
             }).ToList();
 
-            ViewBag.Categories = await _context.Categories.OrderBy(c => c.CategoryName).Select(c => c.CategoryName).ToListAsync();
+            // Counts are computed before filtering so the pills can show how many
+            // workers fall in each bucket for the current search.
+            int partTimeCount = results.Count(r => r.JobType == "Part-Time");
+            int fullTimeCount = results.Count(r => r.JobType == "Full-Time");
+            if (selectedJobType != null)
+                results = results.Where(r => string.Equals(r.JobType, selectedJobType, StringComparison.OrdinalIgnoreCase)).ToList();
+
+            var categoryNamesAll = await _context.Categories.OrderBy(c => c.CategoryName).Select(c => c.CategoryName).ToListAsync();
+            ViewBag.Categories = categoryNamesAll;
+            // The view reads AllCategories for the quick-filter pill bar (it was never populated before).
+            ViewBag.AllCategories = categoryNamesAll;
             ViewBag.SelectedCategories = categories ?? new List<string>();
             ViewBag.SelectedGender = gender ?? "";
             ViewBag.SelectedSubSkills = subSkills ?? new List<string>();
@@ -205,7 +238,27 @@ namespace FypWeb.Controllers
             ViewBag.Search = search;
             ViewBag.CurrentCity = currentCity ?? "All";
             ViewBag.AppliedCity = cityFilter ?? "All";
+            ViewBag.SelectedJobType = selectedJobType ?? "All";
+            ViewBag.PartTimeCount = partTimeCount;
+            ViewBag.FullTimeCount = fullTimeCount;
+            ViewBag.ClientHasLocation = clientHasLocation;
             return View(results);
+        }
+
+        /// <summary>
+        /// Accepts "All" / "Part-Time" / "Full-Time" (also "part", "parttime", "part-time",
+        /// "full", "fulltime", "full-time", any casing). Anything else means "no job-type filter".
+        /// </summary>
+        private static string? NormalizeJobType(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            var key = new string(raw.Trim().ToLowerInvariant().Where(char.IsLetter).ToArray());
+            return key switch
+            {
+                "parttime" or "part" => "Part-Time",
+                "fulltime" or "full" => "Full-Time",
+                _ => null
+            };
         }
 
         private static string PublicLocality(string? address)
@@ -227,7 +280,7 @@ namespace FypWeb.Controllers
         // ── FILTER SCREEN (RN FilterationScreen) ──────────────────────────────────
         [HttpGet]
         public async Task<IActionResult> Filter(string? gender, string? city, List<string>? categories,
-            List<string>? subSkills, List<int>? habitIds)
+            List<string>? subSkills, List<int>? habitIds, string? jobType = null)
         {
             ViewBag.Categories = await _context.Categories.OrderBy(c => c.CategoryName)
                 .Select(c => new { c.CategoryId, c.CategoryName }).ToListAsync();
@@ -249,6 +302,7 @@ namespace FypWeb.Controllers
             ViewBag.SelectedCategories = categories ?? new List<string>();
             ViewBag.SelectedSubSkills = subSkills ?? new List<string>();
             ViewBag.SelectedHabits = habitIds ?? new List<int>();
+            ViewBag.JobType = NormalizeJobType(jobType) ?? "All";
             return View();
         }
 

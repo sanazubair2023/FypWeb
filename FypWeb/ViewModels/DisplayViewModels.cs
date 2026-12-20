@@ -16,6 +16,14 @@
         public bool AvailableStatus { get; set; }
         public bool IsPoliceVerified { get; set; }
         public bool IsCompanyCertified { get; set; }
+
+        // ── Part-Time / Full-Time matching (client ↔ worker distance vs worker radius) ──
+        // "Part-Time"  => client is inside the worker's service radius (daily/hourly visits)
+        // "Full-Time"  => outside the radius, or coordinates unknown (live-in / full day)
+        public string JobType { get; set; } = "Full-Time";
+        public double? DistanceKm { get; set; }
+        public int RadiusKm { get; set; } = 5;
+        public bool LocationKnown { get; set; }
     }
 
     public class ReviewVM
