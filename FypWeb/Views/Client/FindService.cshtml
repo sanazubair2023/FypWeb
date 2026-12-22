@@ -8,14 +8,35 @@
     var cats = q["categories"].ToList();
     var subs = q["subSkills"].ToList();
     var habitsSel = ViewBag.Habits as IEnumerable<dynamic> ?? Enumerable.Empty<dynamic>();
-    var allCategories = ViewBag.AllCategories as List<string> ?? new List<string>();
     var jobTypeSel = ViewBag.SelectedJobType as string ?? "All";
-    int partTimeCount = Convert.ToInt32(ViewBag.PartTimeCount ?? 0);
-    int fullTimeCount = Convert.ToInt32(ViewBag.FullTimeCount ?? 0);
-    bool clientHasLocation = Convert.ToBoolean(ViewBag.ClientHasLocation ?? false);
+    // Category / Job-Type / Certification are all chosen on the separate
+    // Advanced Filter screen; this page only shows the chosen values back.
     bool jobTypeFiltered = jobTypeSel is "Part-Time" or "Full-Time";
-    bool anyFilter = !string.IsNullOrEmpty(gender) || !string.IsNullOrEmpty(city) || cats.Any() || subs.Any()
-                     || q["habitIds"].Any() || jobTypeFiltered;
+    var certifiedSel = ViewBag.Certified as string ?? "All";
+    bool certifiedFiltered = certifiedSel is "Any" or "Police" or "Both";
+    string certifiedLabel = certifiedSel switch
+    {
+        "Police" => "Police verified",
+        "Both" => "Certified + Police verified",
+        _ => "Certified"
+    };
+    // The city filter defaults to the client's own city, so it is read from the
+    // controller (not the query string) and always shown as a removable chip.
+    var appliedCity = ViewBag.AppliedCity as string ?? "All";
+    bool cityFiltered = !string.Equals(appliedCity, "All", StringComparison.OrdinalIgnoreCase);
+    bool cityFromProfile = Convert.ToBoolean(ViewBag.CityFromProfile ?? false);
+    var showAllCitiesUrl = Url.Action("FindService", "Client", new
+    {
+        search,
+        city = "All",
+        jobType = jobTypeFiltered ? jobTypeSel : null,
+        certified = certifiedFiltered ? certifiedSel : null,
+        categories = cats.ToArray(),
+        subSkills = subs.ToArray(),
+        habitIds = q["habitIds"].ToArray()
+    });
+    bool anyFilter = !string.IsNullOrEmpty(gender) || cityFiltered || cats.Any() || subs.Any()
+                     || q["habitIds"].Any() || jobTypeFiltered || certifiedFiltered;
 }
 
 <div class="page-head">
@@ -52,69 +73,20 @@
                     {
                         <input type="hidden" name="jobType" value="@jobTypeSel" />
                     }
+                    @if (certifiedFiltered)
+                    {
+                        <input type="hidden" name="certified" value="@certifiedSel" />
+                    }
                     <input type="text" name="search" value="@search" class="form-control" placeholder="Search workers by name…" />
                     <button type="submit" class="btn btn-primary"><i class="bi bi-search me-1"></i>Search</button>
                 </form>
             </div>
             <div class="col-md-auto">
                 <a class="btn btn-outline-primary"
-                   href="@Url.Action("Filter", "Client", new { gender, city, jobType = jobTypeFiltered ? jobTypeSel : null, categories = cats.ToArray(), subSkills = subs.ToArray(), habitIds = q["habitIds"].ToArray() })">
+                   href="@Url.Action("Filter", "Client", new { gender, city, jobType = jobTypeFiltered ? jobTypeSel : null, certified = certifiedFiltered ? certifiedSel : null, categories = cats.ToArray(), subSkills = subs.ToArray(), habitIds = q["habitIds"].ToArray() })">
                     <i class="bi bi-funnel me-1"></i>Advanced Filter
                 </a>
             </div>
-        </div>
-
-        <!-- Horizontal Category Quick-Filter Pills (RN ClientDashboardScreen parity) -->
-        @if (allCategories.Any())
-        {
-            <div class="d-flex gap-2 flex-nowrap overflow-auto pt-3 pb-1" id="quickCatBar">
-                <button type="button"
-                        class="btn btn-sm rounded-pill px-3 flex-shrink-0 @(!cats.Any() ? "btn-primary" : "btn-outline-secondary")"
-                        data-quickcat="">
-                    All Categories
-                </button>
-                @foreach (var catName in allCategories)
-                {
-                    var isActiveCat = cats.Any(x => string.Equals(x, catName, StringComparison.OrdinalIgnoreCase));
-                    <button type="button"
-                            class="btn btn-sm rounded-pill px-3 flex-shrink-0 @(isActiveCat ? "btn-primary" : "btn-outline-secondary")"
-                            data-quickcat="@catName">
-                        @catName
-                    </button>
-                }
-            </div>
-        }
-
-        <!-- Job Type filter: Part-Time = client inside the worker's radius, Full-Time = live-in / outside it -->
-        <div class="d-flex align-items-center gap-2 flex-wrap pt-3 pb-1" id="jobTypeBar">
-            <span class="small fw-bold text-muted flex-shrink-0">
-                <i class="bi bi-clock-history me-1"></i>JOB TYPE
-            </span>
-            <button type="button"
-                    class="btn btn-sm rounded-pill px-3 flex-shrink-0 @(jobTypeSel == "All" ? "btn-primary" : "btn-outline-secondary")"
-                    data-jobtype="All"
-                    title="Show every worker">
-                All
-            </button>
-            <button type="button"
-                    class="btn btn-sm rounded-pill px-3 flex-shrink-0 @(jobTypeSel == "Part-Time" ? "btn-primary" : "btn-outline-secondary")"
-                    data-jobtype="Part-Time"
-                    title="Workers whose service radius covers your location (daily / hourly visits)">
-                <i class="bi bi-sun me-1"></i>Part-Time <span class="badge text-bg-light ms-1">@partTimeCount</span>
-            </button>
-            <button type="button"
-                    class="btn btn-sm rounded-pill px-3 flex-shrink-0 @(jobTypeSel == "Full-Time" ? "btn-primary" : "btn-outline-secondary")"
-                    data-jobtype="Full-Time"
-                    title="Workers further than their radius (live-in / full-day work)">
-                <i class="bi bi-moon-stars me-1"></i>Full-Time <span class="badge text-bg-light ms-1">@fullTimeCount</span>
-            </button>
-            @if (!clientHasLocation)
-            {
-                <span class="small text-danger ms-1">
-                    <i class="bi bi-exclamation-circle me-1"></i>Set your location to make this filter accurate
-                    (<a asp-action="Location" class="text-danger fw-semibold">My Location</a>).
-                </span>
-            }
         </div>
 
         @if (anyFilter)
@@ -125,13 +97,23 @@
                 {
                     <span class="chip chip-blue">@gender <a href="#" class="text-decoration-none ms-1" data-clear="gender">&times;</a></span>
                 }
-                @if (!string.IsNullOrEmpty(city))
+                @if (cityFiltered)
                 {
-                    <span class="chip chip-blue">@city <a href="#" class="text-decoration-none ms-1" data-clear="city">&times;</a></span>
+                    <span class="chip chip-blue">
+                        <i class="bi bi-geo-alt me-1"></i>@appliedCity@(cityFromProfile ? " (your city)" : "")
+                        <a href="@showAllCitiesUrl" class="text-decoration-none ms-1" title="Show every city">&times;</a>
+                    </span>
                 }
                 @if (jobTypeFiltered)
                 {
                     <span class="chip chip-green">@jobTypeSel <a href="#" class="text-decoration-none ms-1" data-clear="jobType">&times;</a></span>
+                }
+                @if (certifiedFiltered)
+                {
+                    <span class="chip chip-green">
+                        @certifiedLabel
+                        <a href="#" class="text-decoration-none ms-1" data-clear="certified">&times;</a>
+                    </span>
                 }
                 @foreach (var c in cats)
                 {
@@ -157,7 +139,17 @@
     </div>
 </div>
 
-<p class="text-muted mb-3">@Model.Count worker(s) found.</p>
+<p class="text-muted mb-3">
+    @Model.Count worker(s) found.
+    @if (certifiedFiltered)
+    {
+        <span class="chip chip-green ms-2" style="font-size:12px;padding:3px 10px;">
+            <i class="bi bi-patch-check-fill me-1"></i>@certifiedLabel only
+        </span>
+        <a href="@Url.Action("FindService", "Client", new { search, gender, city, jobType = jobTypeFiltered ? jobTypeSel : null, categories = cats.ToArray(), subSkills = subs.ToArray(), habitIds = q["habitIds"].ToArray() })"
+           class="small text-decoration-none ms-1">remove</a>
+    }
+</p>
 
 @if (!Model.Any())
 {
@@ -165,7 +157,21 @@
         <div class="empty-state">
             <i class="bi bi-search"></i>
             <h5 class="mt-3">No workers match your search</h5>
-            <p>Try adjusting your category or filter options.</p>
+            <p>
+                Try adjusting your category or filter options
+                @if (certifiedFiltered)
+                {
+                    <text>— or clear the <strong>@certifiedLabel</strong> filter, since not every worker holds a certificate yet.</text>
+                }
+            </p>
+            @if (cityFiltered)
+            {
+                <p class="small text-muted">
+                    You are only seeing <strong>@appliedCity</strong>.
+                    <a href="@showAllCitiesUrl" class="fw-semibold">Show workers in every city</a>
+                    (or widen it on the <a asp-action="Filter" class="fw-semibold">Advanced Filter</a>).
+                </p>
+            }
         </div>
     </div>
 }
@@ -245,29 +251,6 @@ else
 @section Scripts {
     <script>
         (function () {
-            document.querySelectorAll('[data-quickcat]').forEach(function (btn) {
-                btn.addEventListener('click', function () {
-                    var cat = this.getAttribute('data-quickcat') || '';
-                    var p = new URLSearchParams(window.location.search);
-                    p.delete('categories');
-                    if (cat) {
-                        p.append('categories', cat);
-                    }
-                    window.location.href = window.location.pathname + (p.toString() ? '?' + p.toString() : '');
-                });
-            });
-
-            // Part-Time / Full-Time pills: rewrite the ?jobType= query value, keep every other filter.
-            document.querySelectorAll('[data-jobtype]').forEach(function (btn) {
-                btn.addEventListener('click', function () {
-                    var val = this.getAttribute('data-jobtype') || 'All';
-                    var p = new URLSearchParams(window.location.search);
-                    p.delete('jobType');
-                    if (val !== 'All') p.set('jobType', val);
-                    window.location.href = window.location.pathname + (p.toString() ? '?' + p.toString() : '');
-                });
-            });
-
             document.querySelectorAll('[data-clear],[data-clearcat],[data-clearsub],[data-clearhabit]').forEach(function (a) {
                 a.addEventListener('click', function (e) {
                     e.preventDefault();

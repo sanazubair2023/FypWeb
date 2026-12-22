@@ -126,10 +126,16 @@ namespace FypWeb.Controllers
         // ── FIND SERVICE (search + category pills + filters) ──────────────────────
         public async Task<IActionResult> FindService(
             string? search, List<string>? categories, string? gender, string? city,
-            List<string>? subSkills, List<int>? habitIds, string? jobType = null)
+            List<string>? subSkills, List<int>? habitIds, string? jobType = null,
+            string? certified = null)
         {
+            // Default view = the client's own city (last segment of their address).
+            // ?city=All widens it to every city. The value is always echoed back in
+            // the view as a removable chip, so it is never an invisible filter, and
+            // matching is alias-aware ("Rawalpindi" also finds "rwp" / "pindi").
             var currentCity = await GetCurrentCityAsync();
-            var selectedCity = !string.IsNullOrWhiteSpace(city) ? city.Trim() : currentCity;
+            bool cityChosenExplicitly = !string.IsNullOrWhiteSpace(city);
+            var selectedCity = cityChosenExplicitly ? city!.Trim() : currentCity;
             var cityFilter = !string.IsNullOrWhiteSpace(selectedCity) &&
                 !selectedCity.Equals("All", StringComparison.OrdinalIgnoreCase) ? selectedCity : null;
 
@@ -153,13 +159,24 @@ namespace FypWeb.Controllers
                         (categoryIds.Contains(c.CategoryId) || categoryNames.Contains(c.CategoryName)))));
             }
             if (!string.IsNullOrEmpty(gender) && gender != "Both") query = query.Where(w => w.Gender == gender);
-            if (cityFilter != null) query = query.Where(w => w.Address != null && w.Address.Contains(cityFilter));
+            if (cityFilter != null) query = ApplyCityFilter(query, cityFilter);
             if (!string.IsNullOrWhiteSpace(search)) query = query.Where(w => w.Name != null && w.Name.Contains(search));
             if (subSkills != null) foreach (var skillName in subSkills.Where(x => !string.IsNullOrWhiteSpace(x)))
                 query = query.Where(w => _context.WorkerCategories.Any(wc => wc.WorkerId == w.WorkerId &&
                     _context.Skills.Any(s => s.SkillsId == wc.SkillsId && s.SkillName == skillName)));
             if (habitIds != null) foreach (var wanted in habitIds.Where(id => id > 0).Distinct())
                 query = query.Where(w => _context.WorkerHabits.Any(wh => wh.WorkerId == w.WorkerId && wh.HabitId == wanted));
+
+            // ── CERTIFIED WORKERS ONLY filter ─────────────────────────────────
+            // Chosen on the separate Advanced Filter screen (Client/Filter), which
+            // links back here with ?certified=…, so this screen only applies it.
+            // Two flavours, matching the badges on the worker cards:
+            //   Certified → WorkerCertifications (company skill) OR CourseCertificates (course)
+            //   Police    → PoliceRecords (character certificate, not revoked, not expired)
+            // The test runs in SQL as an EXISTS subquery, so only matching
+            // workers are materialised — the filter never loads rows it drops.
+            var certifiedSel = NormalizeCertified(certified);
+            if (certifiedSel != null) query = ApplyCertifiedFilter(query, certifiedSel);
 
             var workers = await query.OrderBy(w => w.Name).ToListAsync();
             var ids = workers.Select(w => w.WorkerId).ToList();
@@ -218,17 +235,13 @@ namespace FypWeb.Controllers
                 };
             }).ToList();
 
-            // Counts are computed before filtering so the pills can show how many
-            // workers fall in each bucket for the current search.
-            int partTimeCount = results.Count(r => r.JobType == "Part-Time");
-            int fullTimeCount = results.Count(r => r.JobType == "Full-Time");
+            // Job type is not a stored column: it is derived per client from the
+            // distance, so the filter has to run after the cards are built.
             if (selectedJobType != null)
                 results = results.Where(r => string.Equals(r.JobType, selectedJobType, StringComparison.OrdinalIgnoreCase)).ToList();
 
-            var categoryNamesAll = await _context.Categories.OrderBy(c => c.CategoryName).Select(c => c.CategoryName).ToListAsync();
-            ViewBag.Categories = categoryNamesAll;
-            // The view reads AllCategories for the quick-filter pill bar (it was never populated before).
-            ViewBag.AllCategories = categoryNamesAll;
+            // Category / Job-Type / Certification pills live on the Advanced Filter
+            // screen (Client/Filter); this page only reports back what was chosen.
             ViewBag.SelectedCategories = categories ?? new List<string>();
             ViewBag.SelectedGender = gender ?? "";
             ViewBag.SelectedSubSkills = subSkills ?? new List<string>();
@@ -238,10 +251,9 @@ namespace FypWeb.Controllers
             ViewBag.Search = search;
             ViewBag.CurrentCity = currentCity ?? "All";
             ViewBag.AppliedCity = cityFilter ?? "All";
+            ViewBag.CityFromProfile = cityFilter != null && !cityChosenExplicitly;
             ViewBag.SelectedJobType = selectedJobType ?? "All";
-            ViewBag.PartTimeCount = partTimeCount;
-            ViewBag.FullTimeCount = fullTimeCount;
-            ViewBag.ClientHasLocation = clientHasLocation;
+            ViewBag.Certified = certifiedSel ?? "All";
             return View(results);
         }
 
@@ -258,6 +270,100 @@ namespace FypWeb.Controllers
                 "parttime" or "part" => "Part-Time",
                 "fulltime" or "full" => "Full-Time",
                 _ => null
+            };
+        }
+
+        /// <summary>
+        /// Three states are offered to the client — the same flags the worker cards
+        /// already show, plus their combination:
+        ///   "Any"    → the blue <c>Certified</c> badge (company skill certificate OR
+        ///              course-completion certificate — both are issued by a company,
+        ///              so they are one idea for the client)
+        ///   "Police" → the shield icon (valid police character certificate)
+        ///   "Both"   → the worker holds BOTH of the above (company certificate AND
+        ///              a valid police character certificate)
+        /// "Company"/"Course" are still accepted and folded into "Any" so an old link
+        /// or bookmark keeps working. Anything else means "no certification filter".
+        /// </summary>
+        private static string? NormalizeCertified(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            var key = new string(raw.Trim().ToLowerInvariant().Where(char.IsLetter).ToArray());
+            return key switch
+            {
+                "both" or "certifiedandpolice" or "policeandcertified"
+                    or "certifiedpluspolice" or "bothcertificates" or "certifiedpolice" => "Both",
+                "police" or "policyverified" or "policecertificate" or "charactercertificate" => "Police",
+                "any" or "certified" or "yes" or "true"
+                    or "company" or "companycertificate" or "skillcertificate"
+                    or "course" or "coursecertificate" => "Any",
+                _ => null
+            };
+        }
+
+        /// <summary>
+        /// Addresses are free text, so a city is matched against every known
+        /// spelling of it ("Rawalpindi" → Rawalpindi | rwp | pindi). The terms are
+        /// composed into a single OR-chain expression so EF still translates the
+        /// whole thing into SQL LIKE predicates.
+        /// </summary>
+        private static IQueryable<Worker> ApplyCityFilter(IQueryable<Worker> query, string city)
+        {
+            var terms = GeoHelper.CityMatchTerms(city);
+            if (terms.Count == 0) return query;
+
+            var worker = System.Linq.Expressions.Expression.Parameter(typeof(Worker), "w");
+            var address = System.Linq.Expressions.Expression.Property(worker, nameof(Worker.Address));
+            // NOTE: Worker.Address is a legacy `text` column, so LOWER()/CAST tricks
+            // are rejected by SQL Server ("Argument data type text is invalid for
+            // argument 1 of lower function"). Contains() is translated to LIKE,
+            // which *is* allowed on text columns, and case-insensitivity comes from
+            // the database collation (SQL Server installs CI by default).
+            System.Linq.Expressions.Expression body = System.Linq.Expressions.Expression.Constant(false);
+            foreach (var term in terms)
+            {
+                var contains = System.Linq.Expressions.Expression.Call(
+                    address, nameof(string.Contains), Type.EmptyTypes,
+                    System.Linq.Expressions.Expression.Constant(term, typeof(string)));
+                body = System.Linq.Expressions.Expression.OrElse(body, contains);
+            }
+            var hasAddress = System.Linq.Expressions.Expression.NotEqual(
+                address, System.Linq.Expressions.Expression.Constant(null, typeof(string)));
+            var predicate = System.Linq.Expressions.Expression.Lambda<Func<Worker, bool>>(
+                System.Linq.Expressions.Expression.AndAlso(hasAddress, body), worker);
+            return query.Where(predicate);
+        }
+
+        /// <summary>
+        /// Keeps only workers holding a live certificate of the requested kind.
+        /// Every branch stays an IQueryable so EF turns it into an EXISTS subquery
+        /// (no client-side evaluation, no extra rows pulled from SQL Server).
+        /// </summary>
+        private IQueryable<Worker> ApplyCertifiedFilter(IQueryable<Worker> query, string mode)
+        {
+            // PoliceRecords stores local issue/expiry dates (see PoliceController),
+            // so the comparison uses local time exactly like the portal does.
+            var now = DateTime.Now;
+            return mode switch
+            {
+                // Shield icon: police character certificate, still valid.
+                "Police" => query.Where(w => _context.PoliceRecords.Any(pr =>
+                    pr.WorkerID == w.WorkerId && !pr.IsRevoked && pr.ExpiryDate > now)),
+
+                // Blue "Certified" badge: a company skill certificate OR a completed
+                // company course — the same union the card badge already uses.
+                "Any" => query.Where(w =>
+                    _context.WorkerCertifications.Any(c => c.WorkerID == w.WorkerId) ||
+                    _context.CourseCertificates.Any(c => c.WorkerID == w.WorkerId && !c.IsRevoked)),
+
+                // Both badges at once: certified AND police verified. Workers that
+                // carry only one of the two are excluded.
+                "Both" => query.Where(w =>
+                    _context.PoliceRecords.Any(pr => pr.WorkerID == w.WorkerId && !pr.IsRevoked && pr.ExpiryDate > now) &&
+                    (_context.WorkerCertifications.Any(c => c.WorkerID == w.WorkerId) ||
+                     _context.CourseCertificates.Any(c => c.WorkerID == w.WorkerId && !c.IsRevoked))),
+
+                _ => query
             };
         }
 
@@ -280,7 +386,7 @@ namespace FypWeb.Controllers
         // ── FILTER SCREEN (RN FilterationScreen) ──────────────────────────────────
         [HttpGet]
         public async Task<IActionResult> Filter(string? gender, string? city, List<string>? categories,
-            List<string>? subSkills, List<int>? habitIds, string? jobType = null)
+            List<string>? subSkills, List<int>? habitIds, string? jobType = null, string? certified = null)
         {
             ViewBag.Categories = await _context.Categories.OrderBy(c => c.CategoryName)
                 .Select(c => new { c.CategoryId, c.CategoryName }).ToListAsync();
@@ -298,11 +404,15 @@ namespace FypWeb.Controllers
             });
             ViewBag.Cities = cityOptions.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             ViewBag.Gender = gender ?? "";
+            // The client's own city stays the recommended default (same as the
+            // result list); alias matching now makes it find "rwp" as well.
             ViewBag.City = !string.IsNullOrWhiteSpace(city) ? city.Trim() : currentCity ?? "All";
+            ViewBag.CurrentCity = currentCity ?? "";
             ViewBag.SelectedCategories = categories ?? new List<string>();
             ViewBag.SelectedSubSkills = subSkills ?? new List<string>();
             ViewBag.SelectedHabits = habitIds ?? new List<int>();
             ViewBag.JobType = NormalizeJobType(jobType) ?? "All";
+            ViewBag.Certified = NormalizeCertified(certified) ?? "All";
             return View();
         }
 

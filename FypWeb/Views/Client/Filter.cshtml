@@ -9,6 +9,8 @@
     var selSubs = (ViewBag.SelectedSubSkills as List<string>) ?? new List<string>();
     var selHabits = (ViewBag.SelectedHabits as List<int>) ?? new List<int>();
     string jobType = ViewBag.JobType ?? "All";
+    string certified = ViewBag.Certified ?? "All";
+    string currentCity = ViewBag.CurrentCity ?? "";
 }
 
 <div class="d-flex align-items-center gap-2 mb-3">
@@ -43,7 +45,7 @@
                 <option value="">Select recommended city</option>
                 @foreach (var c in cities)
                 {
-                    <option value="@c" selected="@(c == city)">@c</option>
+                    <option value="@c" selected="@(c == city)">@c@(string.Equals(c, currentCity, StringComparison.OrdinalIgnoreCase) ? " (your city)" : "")</option>
                 }
             </select>
         </div>
@@ -59,6 +61,24 @@
             <div class="form-text">
                 Part-Time shows workers whose service radius covers your saved location; Full-Time shows the rest
                 (live-in / full-day work). Update your pin under <a asp-action="Location">My Location</a> for accurate results.
+            </div>
+        </div>
+
+        <!-- CERTIFICATION (only workers holding a live certificate of the chosen kind) -->
+        <div class="mb-4">
+            <div class="small fw-bold mb-2"><i class="bi bi-patch-check me-1"></i>CERTIFICATION</div>
+            <div class="d-flex gap-2 flex-wrap" id="certifiedRow">
+                <button type="button" class="chip chip-select" data-certified="All"><i class="bi bi-collection me-1"></i>All</button>
+                <button type="button" class="chip chip-select" data-certified="Any"><i class="bi bi-patch-check-fill me-1"></i>Certified</button>
+                <button type="button" class="chip chip-select" data-certified="Police"><i class="bi bi-shield-check me-1"></i>Police verified</button>
+                <button type="button" class="chip chip-select" data-certified="Both"><i class="bi bi-patch-check-fill me-1"></i>Certified <span class="fw-normal">+</span> Police verified</button>
+            </div>
+            <div class="form-text">
+                <strong>Certified</strong> keeps workers holding a company certificate (skill certificate or
+                completed company course — the blue badge on their card). <strong>Police verified</strong>
+                keeps workers with a valid police character certificate (the shield icon).
+                <strong>Certified + Police verified</strong> keeps only workers who hold
+                <em>both</em>.
             </div>
         </div>
 
@@ -152,6 +172,8 @@
             var habitsSel = (@Html.Raw(System.Text.Json.JsonSerializer.Serialize(selHabits)) || []).map(String);
             var jobType = '@Html.Raw(System.Text.Encodings.Web.JavaScriptEncoder.Default.Encode(jobType))';
             if (['All', 'Part-Time', 'Full-Time'].indexOf(jobType) < 0) jobType = 'All';
+            var certified = '@Html.Raw(System.Text.Encodings.Web.JavaScriptEncoder.Default.Encode(certified))';
+            if (['All', 'Any', 'Police', 'Both'].indexOf(certified) < 0) certified = 'All';
             var subCache = {};
             var catButtons = Array.prototype.slice.call(document.querySelectorAll('#catRow button'));
 
@@ -212,6 +234,10 @@
                 var b = e.target.closest('button[data-jobtype]');
                 if (b) { jobType = b.getAttribute('data-jobtype'); paint(); }
             });
+            document.getElementById('certifiedRow').addEventListener('click', function (e) {
+                var b = e.target.closest('button[data-certified]');
+                if (b) { certified = b.getAttribute('data-certified'); paint(); }
+            });
 
             function loadSubs(catId) {
                 if (subCache[catId]) return Promise.resolve();
@@ -233,6 +259,9 @@
                 document.querySelectorAll('#jobTypeRow button[data-jobtype]').forEach(function (b) {
                     b.classList.toggle('on', b.getAttribute('data-jobtype') === jobType);
                 });
+                document.querySelectorAll('#certifiedRow button[data-certified]').forEach(function (b) {
+                    b.classList.toggle('on', b.getAttribute('data-certified') === certified);
+                });
                 paintTags();
                 paintSubs();
             }
@@ -252,6 +281,10 @@
                 if (gender) tag(gender, function () { setGender(''); });
                 if (city) tag(city, function () { city = ''; document.getElementById('citySelect').value = ''; paint(); });
                 if (jobType && jobType !== 'All') tag(jobType, function () { jobType = 'All'; paint(); });
+                if (certified && certified !== 'All') {
+                    tag(certified === 'Any' ? 'Certified' : certified + ' certified',
+                        function () { certified = 'All'; paint(); });
+                }
                 catIds.forEach(function (id) {
                     var b = catButtons.find(function (x) { return x.getAttribute('data-id') === id; });
                     if (b) tag(b.getAttribute('data-name'), function () { toggleCat(id); });
@@ -300,6 +333,7 @@
                 if (gender && gender !== 'Both') p.set('gender', gender);
                 if (city) p.set('city', city);
                 if (jobType && jobType !== 'All') p.set('jobType', jobType);
+                if (certified && certified !== 'All') p.set('certified', certified);
                 catIds.forEach(function (id) {
                     var b = catButtons.find(function (x) { return x.getAttribute('data-id') === id; });
                     if (b) p.append('categories', b.getAttribute('data-name'));

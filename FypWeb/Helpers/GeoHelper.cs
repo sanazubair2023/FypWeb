@@ -26,6 +26,52 @@ namespace FypWeb.Helpers
             return city;
         }
 
+        // Free-text addresses mean the same city is written many ways ("rwp",
+        // "Pindi", "Rawalpindi"). Matching the literal string alone hid workers
+        // from their own city — the client's address says "Rawalpindi" while the
+        // worker wrote "rwp" — so a city search expands to its known aliases.
+        private static readonly Dictionary<string, string[]> CityAliases = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["rawalpindi"] = new[] { "Rawalpindi", "rwp", "pindi" },
+            ["islamabad"] = new[] { "Islamabad", "isb" },
+            ["lahore"] = new[] { "Lahore", "lhr" },
+            ["karachi"] = new[] { "Karachi", "khi" },
+            ["faisalabad"] = new[] { "Faisalabad", "fsd" },
+            ["peshawar"] = new[] { "Peshawar", "psh" },
+            ["multan"] = new[] { "Multan" },
+            ["quetta"] = new[] { "Quetta" },
+            ["gujranwala"] = new[] { "Gujranwala", "grw" },
+            ["sialkot"] = new[] { "Sialkot", "skt" },
+            ["hyderabad"] = new[] { "Hyderabad", "hyd" }
+        };
+
+        /// <summary>
+        /// Every spelling a stored address may use for the given city, e.g.
+        /// "Rawalpindi" → {"Rawalpindi", "rwp", "pindi"} and "rwp" → the same set.
+        /// Unknown cities simply match themselves.
+        /// </summary>
+        public static IReadOnlyList<string> CityMatchTerms(string? city)
+        {
+            if (string.IsNullOrWhiteSpace(city)) return Array.Empty<string>();
+            var key = city.Trim();
+            var terms = CityAliases.TryGetValue(key, out var byName)
+                ? byName
+                : CityAliases.FirstOrDefault(pair => pair.Value.Any(v =>
+                      string.Equals(v, key, StringComparison.OrdinalIgnoreCase))) is { Value: { } known }
+                        ? known
+                        : new[] { key };
+
+            // Worker.Address is a legacy `text` column: SQL Server refuses
+            // LOWER()/CAST on it, so case-insensitivity would otherwise depend on
+            // the database collation. Sending the lower-cased spelling as an extra
+            // LIKE term keeps matching working on case-sensitive collations and on
+            // hand-typed rows such as "islamabad".
+            return terms
+                .SelectMany(t => new[] { t, t.ToLowerInvariant() })
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
+        }
+
         public static double CalculateHaversineDistance(double lat1, double lon1, double lat2, double lon2)
         {
             const double R = 6371.0; // Earth radius in kilometers
