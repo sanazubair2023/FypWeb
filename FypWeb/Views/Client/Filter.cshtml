@@ -10,6 +10,7 @@
     var selHabits = (ViewBag.SelectedHabits as List<int>) ?? new List<int>();
     string jobType = ViewBag.JobType ?? "All";
     string certified = ViewBag.Certified ?? "All";
+    string sortBy = ViewBag.SortBy ?? "name";
     string currentCity = ViewBag.CurrentCity ?? "";
 }
 
@@ -80,6 +81,16 @@
                 <strong>Certified + Police verified</strong> keeps only workers who hold
                 <em>both</em>.
             </div>
+        </div>
+
+        <!-- SORT ORDER -->
+        <div class="mb-4">
+            <div class="small fw-bold mb-2"><i class="bi bi-sort-down me-1"></i>SORT WORKERS</div>
+            <div class="d-flex gap-2 flex-wrap" id="sortRow">
+                <button type="button" class="chip chip-select" data-sort="name"><i class="bi bi-person-lines-fill me-1"></i>Recommended</button>
+                <button type="button" class="chip chip-select" data-sort="rating"><i class="bi bi-star-fill me-1"></i>Highest rated</button>
+            </div>
+            <div class="form-text">Highest rated sorts workers with the strongest average client rating first. Workers with no reviews appear after reviewed workers.</div>
         </div>
 
         <!-- CATEGORIES -->
@@ -174,6 +185,8 @@
             if (['All', 'Part-Time', 'Full-Time'].indexOf(jobType) < 0) jobType = 'All';
             var certified = '@Html.Raw(System.Text.Encodings.Web.JavaScriptEncoder.Default.Encode(certified))';
             if (['All', 'Any', 'Police', 'Both'].indexOf(certified) < 0) certified = 'All';
+            var sortBy = '@Html.Raw(System.Text.Encodings.Web.JavaScriptEncoder.Default.Encode(sortBy))';
+            if (['name', 'rating'].indexOf(sortBy) < 0) sortBy = 'name';
             var subCache = {};
             var catButtons = Array.prototype.slice.call(document.querySelectorAll('#catRow button'));
 
@@ -238,6 +251,10 @@
                 var b = e.target.closest('button[data-certified]');
                 if (b) { certified = b.getAttribute('data-certified'); paint(); }
             });
+            document.getElementById('sortRow').addEventListener('click', function (e) {
+                var b = e.target.closest('button[data-sort]');
+                if (b) { sortBy = b.getAttribute('data-sort'); paint(); }
+            });
 
             function loadSubs(catId) {
                 if (subCache[catId]) return Promise.resolve();
@@ -262,6 +279,9 @@
                 document.querySelectorAll('#certifiedRow button[data-certified]').forEach(function (b) {
                     b.classList.toggle('on', b.getAttribute('data-certified') === certified);
                 });
+                document.querySelectorAll('#sortRow button[data-sort]').forEach(function (b) {
+                    b.classList.toggle('on', b.getAttribute('data-sort') === sortBy);
+                });
                 paintTags();
                 paintSubs();
             }
@@ -285,6 +305,7 @@
                     tag(certified === 'Any' ? 'Certified' : certified + ' certified',
                         function () { certified = 'All'; paint(); });
                 }
+                if (sortBy === 'rating') tag('Highest rated first', function () { sortBy = 'name'; paint(); });
                 catIds.forEach(function (id) {
                     var b = catButtons.find(function (x) { return x.getAttribute('data-id') === id; });
                     if (b) tag(b.getAttribute('data-name'), function () { toggleCat(id); });
@@ -334,6 +355,7 @@
                 if (city) p.set('city', city);
                 if (jobType && jobType !== 'All') p.set('jobType', jobType);
                 if (certified && certified !== 'All') p.set('certified', certified);
+                if (sortBy === 'rating') p.set('sortBy', sortBy);
                 catIds.forEach(function (id) {
                     var b = catButtons.find(function (x) { return x.getAttribute('data-id') === id; });
                     if (b) p.append('categories', b.getAttribute('data-name'));

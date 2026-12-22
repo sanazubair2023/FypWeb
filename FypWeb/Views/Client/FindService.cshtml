@@ -14,6 +14,8 @@
     bool jobTypeFiltered = jobTypeSel is "Part-Time" or "Full-Time";
     var certifiedSel = ViewBag.Certified as string ?? "All";
     bool certifiedFiltered = certifiedSel is "Any" or "Police" or "Both";
+    var sortBy = ViewBag.SortBy as string ?? "name";
+    bool ratingSorted = sortBy == "rating";
     string certifiedLabel = certifiedSel switch
     {
         "Police" => "Police verified",
@@ -31,12 +33,13 @@
         city = "All",
         jobType = jobTypeFiltered ? jobTypeSel : null,
         certified = certifiedFiltered ? certifiedSel : null,
+        sortBy = ratingSorted ? sortBy : null,
         categories = cats.ToArray(),
         subSkills = subs.ToArray(),
         habitIds = q["habitIds"].ToArray()
     });
     bool anyFilter = !string.IsNullOrEmpty(gender) || cityFiltered || cats.Any() || subs.Any()
-                     || q["habitIds"].Any() || jobTypeFiltered || certifiedFiltered;
+                     || q["habitIds"].Any() || jobTypeFiltered || certifiedFiltered || ratingSorted;
 }
 
 <div class="page-head">
@@ -77,13 +80,17 @@
                     {
                         <input type="hidden" name="certified" value="@certifiedSel" />
                     }
+                    @if (ratingSorted)
+                    {
+                        <input type="hidden" name="sortBy" value="@sortBy" />
+                    }
                     <input type="text" name="search" value="@search" class="form-control" placeholder="Search workers by name…" />
                     <button type="submit" class="btn btn-primary"><i class="bi bi-search me-1"></i>Search</button>
                 </form>
             </div>
             <div class="col-md-auto">
                 <a class="btn btn-outline-primary"
-                   href="@Url.Action("Filter", "Client", new { gender, city, jobType = jobTypeFiltered ? jobTypeSel : null, certified = certifiedFiltered ? certifiedSel : null, categories = cats.ToArray(), subSkills = subs.ToArray(), habitIds = q["habitIds"].ToArray() })">
+                   href="@Url.Action("Filter", "Client", new { gender, city, jobType = jobTypeFiltered ? jobTypeSel : null, certified = certifiedFiltered ? certifiedSel : null, sortBy = ratingSorted ? sortBy : null, categories = cats.ToArray(), subSkills = subs.ToArray(), habitIds = q["habitIds"].ToArray() })">
                     <i class="bi bi-funnel me-1"></i>Advanced Filter
                 </a>
             </div>
@@ -114,6 +121,10 @@
                         @certifiedLabel
                         <a href="#" class="text-decoration-none ms-1" data-clear="certified">&times;</a>
                     </span>
+                }
+                @if (ratingSorted)
+                {
+                    <span class="chip chip-amber"><i class="bi bi-star-fill me-1"></i>Highest rated first <a href="#" class="text-decoration-none ms-1" data-clear="sortBy">&times;</a></span>
                 }
                 @foreach (var c in cats)
                 {
@@ -146,7 +157,7 @@
         <span class="chip chip-green ms-2" style="font-size:12px;padding:3px 10px;">
             <i class="bi bi-patch-check-fill me-1"></i>@certifiedLabel only
         </span>
-        <a href="@Url.Action("FindService", "Client", new { search, gender, city, jobType = jobTypeFiltered ? jobTypeSel : null, categories = cats.ToArray(), subSkills = subs.ToArray(), habitIds = q["habitIds"].ToArray() })"
+        <a href="@Url.Action("FindService", "Client", new { search, gender, city, jobType = jobTypeFiltered ? jobTypeSel : null, sortBy = ratingSorted ? sortBy : null, categories = cats.ToArray(), subSkills = subs.ToArray(), habitIds = q["habitIds"].ToArray() })"
            class="small text-decoration-none ms-1">remove</a>
     }
 </p>
@@ -216,7 +227,7 @@ else
                                     </span>
                                 </div>
                                 <div class="text-muted small">@w.Role</div>
-                                <div class="stars mt-1"><i class="bi bi-star-fill"></i> <span class="text-dark fw-semibold">@w.Rating</span></div>
+                                <div class="stars mt-1"><i class="bi bi-star-fill"></i> <span class="text-dark fw-semibold">@w.Rating</span> <span class="text-muted small">(@w.ReviewCount review@(w.ReviewCount == 1 ? "" : "s"))</span></div>
                             </div>
                         </div>
                         <div class="mt-3 small text-muted">

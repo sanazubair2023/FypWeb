@@ -11,6 +11,8 @@
         public string? Phone { get; set; }
         public string? Picture { get; set; }
         public string Rating { get; set; } = "0.0";
+        public double RatingValue { get; set; }
+        public int ReviewCount { get; set; }
         public string Gender { get; set; } = "";
         public List<string> Categories { get; set; } = new();
         public bool AvailableStatus { get; set; }

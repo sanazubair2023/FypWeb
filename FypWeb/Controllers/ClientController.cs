@@ -127,7 +127,7 @@ namespace FypWeb.Controllers
         public async Task<IActionResult> FindService(
             string? search, List<string>? categories, string? gender, string? city,
             List<string>? subSkills, List<int>? habitIds, string? jobType = null,
-            string? certified = null)
+            string? certified = null, string? sortBy = null)
         {
             // Default view = the client's own city (last segment of their address).
             // ?city=All widens it to every city. The value is always echoed back in
@@ -143,6 +143,7 @@ namespace FypWeb.Controllers
             // Job type is not a stored column: it is derived per client from the
             // distance between the two pinned locations against the worker's radius.
             var selectedJobType = NormalizeJobType(jobType);
+            var selectedSort = NormalizeWorkerSort(sortBy);
             var client = await _context.Clients.AsNoTracking().FirstOrDefaultAsync(c => c.ClientId == ClientId);
             double? clientLat = client?.Latitude;
             double? clientLng = client?.Longitude;
@@ -223,6 +224,8 @@ namespace FypWeb.Controllers
                     Phone = w.Phone,
                     Picture = w.Picture,
                     Rating = (ratings.Count > 0 ? Math.Round(ratings.Average(), 1) : 0).ToString("F1"),
+                    RatingValue = ratings.Count > 0 ? ratings.Average() : 0,
+                    ReviewCount = ratings.Count,
                     Gender = w.Gender ?? "N/A",
                     Categories = cats,
                     AvailableStatus = (w.AvailableStatus ?? false) && !exclusiveIds.Contains(w.WorkerId),
@@ -240,8 +243,14 @@ namespace FypWeb.Controllers
             if (selectedJobType != null)
                 results = results.Where(r => string.Equals(r.JobType, selectedJobType, StringComparison.OrdinalIgnoreCase)).ToList();
 
-            // Category / Job-Type / Certification pills live on the Advanced Filter
-            // screen (Client/Filter); this page only reports back what was chosen.
+            results = selectedSort == "rating"
+                ? results.OrderByDescending(r => r.RatingValue)
+                    .ThenByDescending(r => r.ReviewCount)
+                    .ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ToList()
+                : results.OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ToList();
+
+            // Category / Job-Type / Certification / sort options live on the Advanced Filter
+            // screen (Client/Filter); this page reports the chosen values back.
             ViewBag.SelectedCategories = categories ?? new List<string>();
             ViewBag.SelectedGender = gender ?? "";
             ViewBag.SelectedSubSkills = subSkills ?? new List<string>();
@@ -254,8 +263,12 @@ namespace FypWeb.Controllers
             ViewBag.CityFromProfile = cityFilter != null && !cityChosenExplicitly;
             ViewBag.SelectedJobType = selectedJobType ?? "All";
             ViewBag.Certified = certifiedSel ?? "All";
+            ViewBag.SortBy = selectedSort;
             return View(results);
         }
+
+        private static string NormalizeWorkerSort(string? raw) =>
+            string.Equals(raw?.Trim(), "rating", StringComparison.OrdinalIgnoreCase) ? "rating" : "name";
 
         /// <summary>
         /// Accepts "All" / "Part-Time" / "Full-Time" (also "part", "parttime", "part-time",
@@ -386,7 +399,8 @@ namespace FypWeb.Controllers
         // ── FILTER SCREEN (RN FilterationScreen) ──────────────────────────────────
         [HttpGet]
         public async Task<IActionResult> Filter(string? gender, string? city, List<string>? categories,
-            List<string>? subSkills, List<int>? habitIds, string? jobType = null, string? certified = null)
+            List<string>? subSkills, List<int>? habitIds, string? jobType = null, string? certified = null,
+            string? sortBy = null)
         {
             ViewBag.Categories = await _context.Categories.OrderBy(c => c.CategoryName)
                 .Select(c => new { c.CategoryId, c.CategoryName }).ToListAsync();
@@ -413,6 +427,7 @@ namespace FypWeb.Controllers
             ViewBag.SelectedHabits = habitIds ?? new List<int>();
             ViewBag.JobType = NormalizeJobType(jobType) ?? "All";
             ViewBag.Certified = NormalizeCertified(certified) ?? "All";
+            ViewBag.SortBy = NormalizeWorkerSort(sortBy);
             return View();
         }
 
