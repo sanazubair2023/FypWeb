@@ -127,7 +127,7 @@ namespace FypWeb.Controllers
         public async Task<IActionResult> FindService(
             string? search, List<string>? categories, string? gender, string? city,
             List<string>? subSkills, List<int>? habitIds, string? jobType = null,
-            string? certified = null, string? sortBy = null)
+            string? certified = null, string? sortBy = null, int? companyId = null)
         {
             // Default view = the client's own city (last segment of their address).
             // ?city=All widens it to every city. The value is always echoed back in
@@ -178,6 +178,13 @@ namespace FypWeb.Controllers
             // workers are materialised — the filter never loads rows it drops.
             var certifiedSel = NormalizeCertified(certified);
             if (certifiedSel != null) query = ApplyCertifiedFilter(query, certifiedSel);
+
+            // ── CERTIFIED BY A SPECIFIC COMPANY ───────────────────────────────
+            // Keeps only workers holding a skill certificate or a (non-revoked)
+            // course certificate issued by the chosen company. An unknown company
+            // id is ignored, so a stale link never hides every worker.
+            var selectedCompanyId = await ResolveCompanyIdAsync(companyId);
+            if (selectedCompanyId != null) query = ApplyCompanyFilter(query, selectedCompanyId.Value);
 
             var workers = await query.OrderBy(w => w.Name).ToListAsync();
             var ids = workers.Select(w => w.WorkerId).ToList();
@@ -243,11 +250,19 @@ namespace FypWeb.Controllers
             if (selectedJobType != null)
                 results = results.Where(r => string.Equals(r.JobType, selectedJobType, StringComparison.OrdinalIgnoreCase)).ToList();
 
-            results = selectedSort == "rating"
-                ? results.OrderByDescending(r => r.RatingValue)
+            results = selectedSort switch
+            {
+                // Highest average client rating first; more reviews breaks ties.
+                "rating" => results.OrderByDescending(r => r.RatingValue)
                     .ThenByDescending(r => r.ReviewCount)
-                    .ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ToList()
-                : results.OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ToList();
+                    .ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ToList(),
+                // Best & most dependable first: the worker with the most client
+                // reviews (a proven track record), then the higher average rating.
+                "reviews" => results.OrderByDescending(r => r.ReviewCount)
+                    .ThenByDescending(r => r.RatingValue)
+                    .ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ToList(),
+                _ => results.OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ToList()
+            };
 
             // Category / Job-Type / Certification / sort options live on the Advanced Filter
             // screen (Client/Filter); this page reports the chosen values back.
@@ -264,11 +279,48 @@ namespace FypWeb.Controllers
             ViewBag.SelectedJobType = selectedJobType ?? "All";
             ViewBag.Certified = certifiedSel ?? "All";
             ViewBag.SortBy = selectedSort;
+            ViewBag.CompanyId = selectedCompanyId;
+            ViewBag.CompanyName = selectedCompanyId != null
+                ? await _context.Companies.AsNoTracking().Where(c => c.CompanyID == selectedCompanyId.Value)
+                    .Select(c => c.CompanyName).FirstOrDefaultAsync()
+                : null;
             return View(results);
         }
 
+        /// <summary>
+        /// Sort options: "name" (default, alphabetical), "rating" (highest average
+        /// client rating first) and "reviews" (most client reviews first — the
+        /// "best & punctual" proxy: a worker with many reviews has a long, proven
+        /// record). Anything else falls back to "name".
+        /// </summary>
         private static string NormalizeWorkerSort(string? raw) =>
-            string.Equals(raw?.Trim(), "rating", StringComparison.OrdinalIgnoreCase) ? "rating" : "name";
+            (raw?.Trim().ToLowerInvariant()) switch
+            {
+                "rating" => "rating",
+                "reviews" => "reviews",
+                _ => "name"
+            };
+
+        /// <summary>
+        /// Returns the company id only if such a company exists (null otherwise).
+        /// </summary>
+        private async Task<int?> ResolveCompanyIdAsync(int? companyId)
+        {
+            if (companyId is null or <= 0) return null;
+            var exists = await _context.Companies.AsNoTracking().AnyAsync(c => c.CompanyID == companyId.Value);
+            return exists ? companyId : null;
+        }
+
+        /// <summary>
+        /// Workers certified BY the given company: a company skill certificate
+        /// (WorkerCertifications) or a non-revoked course certificate
+        /// (CourseCertificates) issued by that same company. Written as EXISTS
+        /// subqueries so the filter runs entirely in SQL.
+        /// </summary>
+        private IQueryable<Worker> ApplyCompanyFilter(IQueryable<Worker> query, int companyId) =>
+            query.Where(w =>
+                _context.WorkerCertifications.Any(c => c.WorkerID == w.WorkerId && c.CompanyID == companyId) ||
+                _context.CourseCertificates.Any(c => c.WorkerID == w.WorkerId && c.CompanyID == companyId && !c.IsRevoked));
 
         /// <summary>
         /// Accepts "All" / "Part-Time" / "Full-Time" (also "part", "parttime", "part-time",
@@ -400,10 +452,18 @@ namespace FypWeb.Controllers
         [HttpGet]
         public async Task<IActionResult> Filter(string? gender, string? city, List<string>? categories,
             List<string>? subSkills, List<int>? habitIds, string? jobType = null, string? certified = null,
-            string? sortBy = null)
+            string? sortBy = null, int? companyId = null)
         {
             ViewBag.Categories = await _context.Categories.OrderBy(c => c.CategoryName)
                 .Select(c => new { c.CategoryId, c.CategoryName }).ToListAsync();
+            // Only companies that have actually certified at least one worker are
+            // offered, so every choice on the screen returns real results.
+            ViewBag.Companies = await _context.Companies.AsNoTracking()
+                .Where(c => _context.WorkerCertifications.Any(wc => wc.CompanyID == c.CompanyID) ||
+                            _context.CourseCertificates.Any(cc => cc.CompanyID == c.CompanyID && !cc.IsRevoked))
+                .OrderBy(c => c.CompanyName)
+                .Select(c => new { c.CompanyID, c.CompanyName }).ToListAsync();
+            ViewBag.CompanyId = (await ResolveCompanyIdAsync(companyId));
             ViewBag.Habits = await _context.Habits.Where(h => h.IsActive && h.IsWorkerSelectable && h.IsClientFilterable)
                 .OrderBy(h => h.SortOrder).ThenBy(h => h.Name)
                 .Select(h => new { h.HabitId, h.Name, h.ExclusiveGroup }).ToListAsync();

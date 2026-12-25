@@ -15,7 +15,13 @@
     var certifiedSel = ViewBag.Certified as string ?? "All";
     bool certifiedFiltered = certifiedSel is "Any" or "Police" or "Both";
     var sortBy = ViewBag.SortBy as string ?? "name";
-    bool ratingSorted = sortBy == "rating";
+    // "rating" = highest average rating first, "reviews" = most client reviews first.
+    bool sortFiltered = sortBy is "rating" or "reviews";
+    string sortLabel = sortBy == "reviews" ? "Most reviewed first" : "Highest rated first";
+    // Certified by one specific company (validated by the controller).
+    var companyId = ViewBag.CompanyId as int?;
+    bool companyFiltered = companyId.HasValue;
+    string companyName = ViewBag.CompanyName as string ?? "";
     string certifiedLabel = certifiedSel switch
     {
         "Police" => "Police verified",
@@ -33,13 +39,14 @@
         city = "All",
         jobType = jobTypeFiltered ? jobTypeSel : null,
         certified = certifiedFiltered ? certifiedSel : null,
-        sortBy = ratingSorted ? sortBy : null,
+        sortBy = sortFiltered ? sortBy : null,
+        companyId = companyFiltered ? companyId : null,
         categories = cats.ToArray(),
         subSkills = subs.ToArray(),
         habitIds = q["habitIds"].ToArray()
     });
     bool anyFilter = !string.IsNullOrEmpty(gender) || cityFiltered || cats.Any() || subs.Any()
-                     || q["habitIds"].Any() || jobTypeFiltered || certifiedFiltered || ratingSorted;
+                     || q["habitIds"].Any() || jobTypeFiltered || certifiedFiltered || sortFiltered || companyFiltered;
 }
 
 <div class="page-head">
@@ -80,9 +87,13 @@
                     {
                         <input type="hidden" name="certified" value="@certifiedSel" />
                     }
-                    @if (ratingSorted)
+                    @if (sortFiltered)
                     {
                         <input type="hidden" name="sortBy" value="@sortBy" />
+                    }
+                    @if (companyFiltered)
+                    {
+                        <input type="hidden" name="companyId" value="@companyId" />
                     }
                     <input type="text" name="search" value="@search" class="form-control" placeholder="Search workers by name…" />
                     <button type="submit" class="btn btn-primary"><i class="bi bi-search me-1"></i>Search</button>
@@ -90,7 +101,7 @@
             </div>
             <div class="col-md-auto">
                 <a class="btn btn-outline-primary"
-                   href="@Url.Action("Filter", "Client", new { gender, city, jobType = jobTypeFiltered ? jobTypeSel : null, certified = certifiedFiltered ? certifiedSel : null, sortBy = ratingSorted ? sortBy : null, categories = cats.ToArray(), subSkills = subs.ToArray(), habitIds = q["habitIds"].ToArray() })">
+                   href="@Url.Action("Filter", "Client", new { gender, city, jobType = jobTypeFiltered ? jobTypeSel : null, certified = certifiedFiltered ? certifiedSel : null, sortBy = sortFiltered ? sortBy : null, companyId = companyFiltered ? companyId : null, categories = cats.ToArray(), subSkills = subs.ToArray(), habitIds = q["habitIds"].ToArray() })">
                     <i class="bi bi-funnel me-1"></i>Advanced Filter
                 </a>
             </div>
@@ -122,9 +133,16 @@
                         <a href="#" class="text-decoration-none ms-1" data-clear="certified">&times;</a>
                     </span>
                 }
-                @if (ratingSorted)
+                @if (companyFiltered)
                 {
-                    <span class="chip chip-amber"><i class="bi bi-star-fill me-1"></i>Highest rated first <a href="#" class="text-decoration-none ms-1" data-clear="sortBy">&times;</a></span>
+                    <span class="chip chip-green">
+                        <i class="bi bi-building me-1"></i>Certified by @companyName
+                        <a href="#" class="text-decoration-none ms-1" data-clear="companyId">&times;</a>
+                    </span>
+                }
+                @if (sortFiltered)
+                {
+                    <span class="chip chip-amber"><i class="bi @(sortBy == "reviews" ? "bi-award" : "bi-star-fill") me-1"></i>@sortLabel <a href="#" class="text-decoration-none ms-1" data-clear="sortBy">&times;</a></span>
                 }
                 @foreach (var c in cats)
                 {
@@ -157,7 +175,7 @@
         <span class="chip chip-green ms-2" style="font-size:12px;padding:3px 10px;">
             <i class="bi bi-patch-check-fill me-1"></i>@certifiedLabel only
         </span>
-        <a href="@Url.Action("FindService", "Client", new { search, gender, city, jobType = jobTypeFiltered ? jobTypeSel : null, sortBy = ratingSorted ? sortBy : null, categories = cats.ToArray(), subSkills = subs.ToArray(), habitIds = q["habitIds"].ToArray() })"
+        <a href="@Url.Action("FindService", "Client", new { search, gender, city, jobType = jobTypeFiltered ? jobTypeSel : null, sortBy = sortFiltered ? sortBy : null, companyId = companyFiltered ? companyId : null, categories = cats.ToArray(), subSkills = subs.ToArray(), habitIds = q["habitIds"].ToArray() })"
            class="small text-decoration-none ms-1">remove</a>
     }
 </p>
@@ -173,6 +191,10 @@
                 @if (certifiedFiltered)
                 {
                     <text>— or clear the <strong>@certifiedLabel</strong> filter, since not every worker holds a certificate yet.</text>
+                }
+                @if (companyFiltered)
+                {
+                    <text>— or clear the <strong>Certified by @companyName</strong> filter, since that company has not certified a matching worker.</text>
                 }
             </p>
             @if (cityFiltered)

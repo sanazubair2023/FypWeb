@@ -12,6 +12,8 @@
     string certified = ViewBag.Certified ?? "All";
     string sortBy = ViewBag.SortBy ?? "name";
     string currentCity = ViewBag.CurrentCity ?? "";
+    var companies = ViewBag.Companies as IEnumerable<dynamic> ?? Enumerable.Empty<dynamic>();
+    int selCompanyId = (int?)ViewBag.CompanyId ?? 0;
 }
 
 <div class="d-flex align-items-center gap-2 mb-3">
@@ -83,14 +85,38 @@
             </div>
         </div>
 
+        <!-- CERTIFIED BY A SPECIFIC COMPANY -->
+        <div class="mb-4">
+            <div class="small fw-bold mb-2"><i class="bi bi-building me-1"></i>CERTIFIED BY COMPANY</div>
+            <select class="form-select" id="companySelect" style="max-width:320px;">
+                <option value="">Any company</option>
+                @foreach (var co in companies)
+                {
+                    <option value="@co.CompanyID" selected="@(co.CompanyID == selCompanyId)">@co.CompanyName</option>
+                }
+            </select>
+            <div class="form-text">
+                Shows only workers holding a skill or course certificate issued by the company you pick.
+                @if (!companies.Any())
+                {
+                    <span>No company has certified a worker yet.</span>
+                }
+            </div>
+        </div>
+
         <!-- SORT ORDER -->
         <div class="mb-4">
             <div class="small fw-bold mb-2"><i class="bi bi-sort-down me-1"></i>SORT WORKERS</div>
             <div class="d-flex gap-2 flex-wrap" id="sortRow">
                 <button type="button" class="chip chip-select" data-sort="name"><i class="bi bi-person-lines-fill me-1"></i>Recommended</button>
                 <button type="button" class="chip chip-select" data-sort="rating"><i class="bi bi-star-fill me-1"></i>Highest rated</button>
+                <button type="button" class="chip chip-select" data-sort="reviews"><i class="bi bi-award me-1"></i>Best &amp; most reviewed</button>
             </div>
-            <div class="form-text">Highest rated sorts workers with the strongest average client rating first. Workers with no reviews appear after reviewed workers.</div>
+            <div class="form-text">
+                <strong>Highest rated</strong> puts the strongest average client rating first.
+                <strong>Best &amp; most reviewed</strong> puts workers with the most client reviews first (a longer, proven record of
+                finished jobs), then by rating. Workers with no reviews come last.
+            </div>
         </div>
 
         <!-- CATEGORIES -->
@@ -186,7 +212,8 @@
             var certified = '@Html.Raw(System.Text.Encodings.Web.JavaScriptEncoder.Default.Encode(certified))';
             if (['All', 'Any', 'Police', 'Both'].indexOf(certified) < 0) certified = 'All';
             var sortBy = '@Html.Raw(System.Text.Encodings.Web.JavaScriptEncoder.Default.Encode(sortBy))';
-            if (['name', 'rating'].indexOf(sortBy) < 0) sortBy = 'name';
+            if (['name', 'rating', 'reviews'].indexOf(sortBy) < 0) sortBy = 'name';
+            var companyId = @selCompanyId;
             var subCache = {};
             var catButtons = Array.prototype.slice.call(document.querySelectorAll('#catRow button'));
 
@@ -251,6 +278,10 @@
                 var b = e.target.closest('button[data-certified]');
                 if (b) { certified = b.getAttribute('data-certified'); paint(); }
             });
+            document.getElementById('companySelect').addEventListener('change', function () {
+                companyId = parseInt(this.value, 10) || 0;
+                paint();
+            });
             document.getElementById('sortRow').addEventListener('click', function (e) {
                 var b = e.target.closest('button[data-sort]');
                 if (b) { sortBy = b.getAttribute('data-sort'); paint(); }
@@ -282,6 +313,7 @@
                 document.querySelectorAll('#sortRow button[data-sort]').forEach(function (b) {
                     b.classList.toggle('on', b.getAttribute('data-sort') === sortBy);
                 });
+                document.getElementById('companySelect').value = companyId ? String(companyId) : '';
                 paintTags();
                 paintSubs();
             }
@@ -305,7 +337,12 @@
                     tag(certified === 'Any' ? 'Certified' : certified + ' certified',
                         function () { certified = 'All'; paint(); });
                 }
+                if (companyId) {
+                    var opt = document.querySelector('#companySelect option[value="' + companyId + '"]');
+                    tag('Certified by ' + (opt ? opt.textContent : 'company'), function () { companyId = 0; paint(); });
+                }
                 if (sortBy === 'rating') tag('Highest rated first', function () { sortBy = 'name'; paint(); });
+                if (sortBy === 'reviews') tag('Most reviewed first', function () { sortBy = 'name'; paint(); });
                 catIds.forEach(function (id) {
                     var b = catButtons.find(function (x) { return x.getAttribute('data-id') === id; });
                     if (b) tag(b.getAttribute('data-name'), function () { toggleCat(id); });
@@ -355,7 +392,8 @@
                 if (city) p.set('city', city);
                 if (jobType && jobType !== 'All') p.set('jobType', jobType);
                 if (certified && certified !== 'All') p.set('certified', certified);
-                if (sortBy === 'rating') p.set('sortBy', sortBy);
+                if (sortBy === 'rating' || sortBy === 'reviews') p.set('sortBy', sortBy);
+                if (companyId) p.set('companyId', String(companyId));
                 catIds.forEach(function (id) {
                     var b = catButtons.find(function (x) { return x.getAttribute('data-id') === id; });
                     if (b) p.append('categories', b.getAttribute('data-name'));
